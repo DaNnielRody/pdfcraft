@@ -1,4 +1,4 @@
-//! `pdfcraft-cli mcp --automation-read-root DIR --automation-write-root DIR`, on the real binary:
+//! `pdfcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR`, on the real binary:
 //! both spellings of the flags confine the server, and a malformed flag stops it instead of
 //! leaving it unconfined.
 #![cfg(feature = "mcp")]
@@ -30,11 +30,11 @@ fn folders(tag: &str) -> PathBuf {
     base
 }
 
-/// Run `mcp <flags>`, send `calls` as `tools/call` requests and return the replies.
+/// Run `mcp --headless <flags>`, send `calls` as `tools/call` requests and return the replies.
 fn session(flags: &[String], calls: &[(&str, Value)]) -> (Vec<Value>, String) {
-    // A session without a window, whatever this computer's AI-MCP flag says.
+    // Explicit standalone mode, independent of this computer's window consent settings.
     let mut child = Command::new(BIN)
-        .arg("mcp")
+        .args(["mcp", "--headless"])
         .args(flags)
         .env("CRAFT_FLAGS", "-AI-MCP")
         .stdin(Stdio::piped())
@@ -103,7 +103,7 @@ fn a_root_left_out_grants_none_of_its_access() {
 }
 
 #[test]
-fn no_flags_means_no_confinement() {
+fn explicit_headless_without_root_flags_preserves_legacy_scope() {
     let base = folders("none");
     let (replies, stderr) = session(&[], &[("doc_open", json!({"path": s(&base.join("outside/secret.pdf"))}))]);
     assert_eq!(replies[0]["result"]["isError"], false);

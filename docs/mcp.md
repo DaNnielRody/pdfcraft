@@ -76,10 +76,10 @@ the next.
    ```
 
 The command finds the open window by itself, through the `agent-connection.json` file the window
-publishes in its settings folder. It checks the setting when the client starts it: turn agents
-on first, or restart the client after. While agents may not use PdfCraft, the same entry works as
-a session without a window, confined only by the `--root` or the folders the command is given
-(none in the entry above); [Without a window](#without-a-window) gives it folders.
+publishes in its settings folder. It checks consent as it routes requests. Without window consent, the normal entry requires
+explicit automation folders for a scoped session; it does not fall back to wider access.
+Older settings that contain only a Control Port do not grant consent.
+[Without a window](#without-a-window) gives a standalone session folders.
 
 ### Without a window
 
@@ -133,7 +133,8 @@ config works across the suite) keep the agent to the folders you give it:
   and `sign_document`.
 - Read and write access are separate. Give the same folder twice for both. A root left out grants
   none of its access: with only `--automation-read-root`, nothing can be written to disk, though
-  tools that give their result back instead of a path still do. Without either flag nothing changes.
+  tools that give their result back instead of a path still do. Without either flag, normal entry refuses an unscoped session when consent is unavailable.
+  Explicit `--headless` retains its existing standalone behavior; supply roots to confine it.
 - A path is made absolute against the server's working directory, then its links are followed: a file
   (or folder) link that leads out of a root is outside it. For a file that doesn't exist yet, its
   nearest existing folder's links are followed and the rest must be plain names, so `..` below a

@@ -361,7 +361,6 @@ impl LiveSessions {
             window.connect()?;
             Ok(Arc::new(Mutex::new(window)))
         };
-        let settings_dir = config_dir.clone();
         let command_folders = folders(read_root.clone(), write_root.clone());
         let headless = move |wanted: &HeadlessFolders| -> Result<SharedHeadless, String> {
             // The command's own roots count as a pair, as given: the shared lookup fills a root the
@@ -371,10 +370,9 @@ impl LiveSessions {
             } else {
                 folders(wanted.read.first().cloned(), wanted.write.clone())
             };
-            // Agents the person let in get only folders; a session for others keeps `mcp`'s old reach.
-            let prefs = read_prefs(&settings_dir);
-            let confine = allowed(prefs.connect_agents) && prefs.settings.allow_agent_control;
-            let roots = roots_for(&folders, confine)?;
+            // A consent change must never turn a routed session into an unconfined one.
+            // Explicit command roots still authorize only their own kind of access.
+            let roots = roots_for(&folders, true)?;
             Ok(Arc::new(Headless { folders, roots }))
         };
         let mut shared_cfg = shared::LiveConfig::new(APP_NAME, config_dir.clone(), consent, connect, headless);

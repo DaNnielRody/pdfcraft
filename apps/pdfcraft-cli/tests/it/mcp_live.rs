@@ -30,6 +30,8 @@ fn session_with(base: &Path, suite_flags: &str, flags: &[&str], requests: &[Valu
     let mut child = Command::new(BIN)
         .arg("mcp")
         .args(flags)
+        .env("HOME", base)
+        .env("USERPROFILE", base)
         .env("CRAFT_FLAGS", suite_flags)
         .env("CRAFT_MCP_DIR", base.join("launcher"))
         .env("PDFCRAFT_CONFIG_DIR", base.join("settings"))
@@ -61,8 +63,8 @@ fn plain_mcp_offers_the_window_and_works_without_it() {
     let names = tool_names(&replies[0]);
     assert!(names.iter().any(|n| n == "ui_state") && names.iter().any(|n| n == "agent_folders"), "{names:?}");
     assert_eq!(replies[1]["result"]["isError"], true);
-    assert!(replies[1]["result"]["content"][0]["text"].as_str().unwrap().contains("needs the open PdfCraft window"), "{}", replies[1]);
-    assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
+    assert!(replies[1]["result"]["content"][0]["text"].as_str().unwrap().contains("no agent folder"), "{}", replies[1]);
+    assert_eq!(replies[2]["result"]["isError"], true, "consent is off and no scoped mode was configured: {}", replies[2]);
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -85,22 +87,42 @@ fn when_closed_needs_a_value() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--when-closed"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-// Without the AI-MCP flag, PdfCraft's own consent (Let AI agents use this window in Preferences › AI
-// Integrations) lets plain `mcp` look for the open window, as the launcher's switch does with the
-// flag; without that consent `mcp` stays a session without a window.
+// The normal entry keeps one permission boundary across absent, granted, revoked and older
+// preferences. These requests inspect permission state only; no document or filesystem tool runs.
 #[test]
-fn own_consent_without_the_flag_offers_the_open_window() {
-    let window_tools = |names: &[String]| names.iter().filter(|n| n.starts_with("ui_") || *n == "agent_folders").count();
-    let list = [json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})];
+fn own_consent_without_the_flag_never_falls_back_to_unconfined() {
     let base = temp("own-consent");
+    let unavailable =
+        Command::new(BIN).arg("mcp").env("CRAFT_FLAGS", "-AI-MCP").env("PDFCRAFT_CONFIG_DIR", "").stdin(Stdio::null()).output().unwrap();
+    assert!(!unavailable.status.success() && unavailable.stdout.is_empty(), "missing settings cannot start an unscoped normal session");
+    let call = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_folders", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "doc_inspect", "arguments": {}}}),
+    ];
     let closed = ["--when-closed", "headless"];
-    let before = tool_names(&session_with(&base, "-AI-MCP", &closed, &list)[0]);
-    std::fs::write(base.join("settings").join("agents.json"), r#"{"connectAgents": true}"#).unwrap();
-    let after = tool_names(&session_with(&base, "-AI-MCP", &closed, &list)[0]);
-    assert!(window_tools(&after) > window_tools(&before), "consent adds the window tools: {before:?} -> {after:?}");
-    assert!(after.len() > before.len() && before.iter().all(|n| after.contains(n)), "the document tools stay: {before:?} -> {after:?}");
-    std::fs::write(base.join("settings").join("agents.json"), r#"{"controlPort": 7878}"#).unwrap();
-    let refused = tool_names(&session_with(&base, "-AI-MCP", &closed, &list)[0]);
-    assert!(window_tools(&refused) < window_tools(&after), "a saved Control Port without the consent keeps agents out: {refused:?}");
+    for prefs in [json!({}), json!({"connectAgents": true}), json!({"connectAgents": false}), json!({"controlPort": 7878})] {
+        std::fs::write(base.join("settings").join("agents.json"), prefs.to_string()).unwrap();
+        let replies = session_with(&base, "-AI-MCP", &closed, &call);
+        let result = &replies[0]["result"];
+        assert_eq!(replies[1]["result"]["isError"], prefs["connectAgents"] != true, "document permission follows consent: {replies:?}");
+        if prefs["connectAgents"] == true {
+            assert_eq!(result["isError"], false, "{result}");
+            let folders: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(folders["confined"], true);
+        } else {
+            assert_eq!(result["isError"], true, "no consent must not widen access: {result}");
+        }
+    }
+    // An explicitly configured read-only scope remains available without window consent.
+    let scope = base.join("scope");
+    std::fs::create_dir_all(&scope).unwrap();
+    let scope = scope.to_str().unwrap();
+    let replies = session_with(&base, "-AI-MCP", &["--when-closed", "headless", "--automation-read-root", scope], &call);
+    assert_eq!(replies[0]["result"]["isError"], false);
+    let folders: Value = serde_json::from_str(replies[0]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(folders["confined"], true);
+    assert!(folders["write_folder"].is_null(), "read-only scope must stay read-only");
+    let common = session_with(&base, "-AI-MCP", &["--when-closed", "headless", "--root", scope], &call);
+    assert_eq!(common[1]["result"]["isError"], false, "the existing common root remains an explicit scope");
     let _ = std::fs::remove_dir_all(base);
 }
